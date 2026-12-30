@@ -1,0 +1,113 @@
+name: page-test
+# Builds the app and opens one page in it with sample data. The app runs without a network connection.
+on:
+  push:
+    branches: [test-seller-hub, test-account-page, test-openalias]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PAGE: ${{ github.ref_name == 'test-seller-hub' && 'hub' || github.ref_name == 'test-openalias' && 'openalias' || 'account' }}
+  MONERO: external/monero-cpp/external/monero-project
+  STEP: .github/page-test/step.sh
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Get the source # actions/checkout stops at external/curl, which has no address in .gitmodules
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: Get monero-cpp
+        run: |
+          git submodule update --init --recursive external/monero-cpp
+          echo "APP_KEY=app-$PAGE-$(git ls-tree -r HEAD | grep -vE '\.github/(workflows/|page-test/(run|step|resolver)\.sh)' | sha256sum | cut -c1-40)" >> "$GITHUB_ENV"
+          echo "MONERO_KEY=monero-24.04-anycpu-$(git -C $MONERO rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Install packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends build-essential cmake pkg-config bison flex ccache python3 \
+            libcurl4-openssl-dev libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev liblzma-dev libreadline-dev libexpat1-dev libpgm-dev \
+            libhidapi-dev libusb-1.0-0-dev libudev-dev libprotobuf-dev protobuf-compiler \
+            libboost-chrono-dev libboost-date-time-dev libboost-filesystem-dev libboost-locale-dev libboost-program-options-dev libboost-regex-dev libboost-serialization-dev libboost-system-dev libboost-thread-dev \
+            qtbase5-dev qtdeclarative5-dev qttools5-dev-tools libqt5svg5 qml-module-qt-labs-platform qml-module-qtgraphicaleffects qml-module-qtquick2 qml-module-qtquick-window2 \
+            qml-module-qtquick-layouts qml-module-qtquick-templates2 qml-module-qtquick-controls qml-module-qtquick-controls2 qml-module-qtquick-shapes qml-module-qtquick-dialogs \
+            tor xvfb xdotool xclip imagemagick libgl1-mesa-dri fonts-noto-core
+          sudo systemctl disable --now tor tor@default || true
+      - name: Look for the finished app
+        id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/*
+            !build/CMakeFiles
+          key: ${{ env.APP_KEY }}
+      - name: Build expat and unbound
+        if: steps.app.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfLO https://github.com/libexpat/libexpat/releases/download/R_2_4_8/expat-2.4.8.tar.bz2
+          curl -sSfLO https://www.nlnetlabs.nl/downloads/unbound/unbound-1.22.0.tar.gz
+          sha256sum -c - <<'SUMS'
+          a247a7f6bbb21cf2ca81ea4cbb916bfb9717ca523631675f99b3d4a5678dcd16  expat-2.4.8.tar.bz2
+          c5dd1bdef5d5685b2cedb749158dd152c52d44f65529a34ac15cd88d4b1b3d43  unbound-1.22.0.tar.gz
+          SUMS
+          tar -xf expat-2.4.8.tar.bz2 && tar -xf unbound-1.22.0.tar.gz
+          (cd expat-2.4.8 && ./configure --enable-static --disable-shared && make -j4 && sudo make install) > expat.log 2>&1 || { tail -50 expat.log; exit 1; }
+          (cd unbound-1.22.0 && ./configure --with-libexpat=/usr --with-ssl=/usr --enable-static-exe && make -j4 && sudo make install) > unbound.log 2>&1 || { tail -50 unbound.log; exit 1; }
+      - name: Look for a finished monero build
+        if: steps.app.outputs.cache-hit != 'true'
+        id: monero
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.MONERO }}/build
+          key: ${{ env.MONERO_KEY }}
+      - name: Build monero
+        if: steps.app.outputs.cache-hit != 'true' && steps.monero.outputs.cache-hit != 'true'
+        run: | # like "make release-static", but not only for the CPU of this machine, since the next run may get another one
+          $STEP monero bash -c 'cmake -S $MONERO -B $MONERO/build/release -D STATIC=ON -D BUILD_64=ON -D ARCH=default -D CMAKE_BUILD_TYPE=Release && make -C $MONERO/build/release -j4'
+      - name: Keep the monero build
+        if: steps.app.outputs.cache-hit != 'true' && steps.monero.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.MONERO }}/build
+          key: ${{ env.MONERO_KEY }}
+      - name: Build the bundled libraries
+        if: steps.app.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p build
+          $STEP libraries bash -c 'cd external && cmake . && { make -j4 || make -j4; }'
+      - name: Add the sample data to the main window
+        if: steps.app.outputs.cache-hit != 'true'
+        run: python3 .github/page-test/insert.py qml/main.qml $PAGE ${{ runner.temp }}/page
+      - name: Build neroshop
+        if: steps.app.outputs.cache-hit != 'true'
+        run: $STEP neroshop bash -c 'cd build && cmake .. && make -j4'
+      - name: Keep the app
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/*
+            !build/CMakeFiles
+          key: ${{ env.APP_KEY }}
+      - name: Test the OpenAlias parser
+        if: env.PAGE == 'openalias'
+        run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined -isystem external/json/single_include tests/openalias_test.cpp src/core/wallet/openalias.cpp -o ${{ runner.temp }}/openalias_test && $STEP parser ${{ runner.temp }}/openalias_test
+      - name: Open the page
+        timeout-minutes: 30
+        run: |
+          cd build && ls -l neroshop neroshopd
+          ../$STEP page sudo --preserve-env=PAGE unshare --net -- bash -c 'ip link set lo up && { [ "$PAGE" != openalias ] || ../.github/page-test/resolver.sh "$6"; } && exec runuser -u "$SUDO_USER" -- "$@"' _ \
+            env HOME="$HOME" PAGE="$PAGE" ../.github/page-test/run.sh "$PAGE" ${{ runner.temp }}/page ./neroshop
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ env.PAGE }}-pictures
+          path: ${{ runner.temp }}/page/out
+          retention-days: 14
