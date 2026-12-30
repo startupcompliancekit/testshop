@@ -15,6 +15,7 @@
 #include "../tools/timestamp.hpp"
 #include "../tools/string.hpp"
 #include "../wallet/wallet.hpp"
+#include "../wallet/monero/signature.hpp"
 #include "../protocol/rpc/protobuf.hpp"
 
 #include <fstream>
@@ -132,6 +133,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
                     #if defined(NEROSHOP_USE_PROTOBUF)
                     neroshop::DhtMessage resp_msg;
                     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+                        sqlite3_finalize(stmt);
                         return;
                     }
 
@@ -141,6 +143,7 @@ void User::rate_seller(const std::string& seller_id, int score, const std::strin
                         log_trace("Received response (set): {}", resp_msg.response().DebugString());
                     }
                     #endif
+                    sqlite3_finalize(stmt); // An open query keeps showing the old state of the database
                     return;
                 }
             }
@@ -255,6 +258,7 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
                     #if defined(NEROSHOP_USE_PROTOBUF)
                     neroshop::DhtMessage resp_msg;
                     if (!resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size()))) {
+                        sqlite3_finalize(stmt);
                         return;
                     }
 
@@ -264,6 +268,7 @@ void User::rate_item(const std::string& product_id, int stars, const std::string
                         log_trace("Received response (set): {}", resp_msg.response().DebugString());
                     }
                     #endif
+                    sqlite3_finalize(stmt); // An open query keeps showing the old state of the database
                     return;
                 }
             }
@@ -323,11 +328,18 @@ void User::clear_cart() {
 ////////////////////
 // order-related stuff here
 ////////////////////
-void User::create_order(const std::string& shipping_address) {//const {
+void User::create_order(const std::string& shipping_address, PaymentOption payment_option, const OrderListings& listings) {
     // name(first, last), address1(street, p.o box, company name, etc.), address2(apt number, suite, unit, building, floor, etc.) city, zip/postal_code, state/province/region country, optional(phone, email)
     try {
         std::shared_ptr<neroshop::Order> order(std::make_shared<neroshop::Order>());//(new neroshop::Order());
-        order->create_order(*cart.get(), shipping_address); // we are using crypto, not debit/credit cards so no billing address is needed
+        order->set_signer([this](const std::string& message) {
+            if(!wallet) return std::string();
+            return wallet->sign_message(message, monero_message_signature_type::SIGN_WITH_SPEND_KEY);
+        });
+        order->set_verifier([this](const std::string& message, const std::string& address, const std::string& signature) {
+            return wallet && is_signed_by(*wallet->get_monero_wallet(), monero_utils::is_valid_address, message, address, signature);
+        });
+        order->create_order(*cart.get(), shipping_address, payment_option, listings); // we are using crypto, not debit/credit cards so no billing address is needed
         order_list.push_back(order); // whether an order fails or succeeds, store it regardless
     } catch(std::exception& e) {
         std::cout << e.what() << "\n";
@@ -408,7 +420,7 @@ void User::clear_favorites() {
 void User::load_favorites() {
     favorites.clear();    
     db::Sqlite3 * database = neroshop::get_client_database();
-    std::string command = "SELECT DISTINCT listing_key FROM favorites WHERE user_id = ?1;";
+    std::string command = "SELECT DISTINCT listing_key FROM favorites WHERE user_id = ?1 ORDER BY rowid;";
     sqlite3_stmt * stmt = nullptr;
     // Prepare (compile) statement
     if(sqlite3_prepare_v2(database->get_handle(), command.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -462,31 +474,41 @@ void User::renew_account(const std::string& user_key) {
 ////////////////////
 // avatar-related stuff here
 ////////////////////
-void User::upload_avatar(const std::string& filename) {
-    // Get image size
-    std::ifstream image_file(filename, std::ios::binary);
-    if(!image_file.good()) {
-        std::cout << "failed to load " << filename << std::endl; 
-        return;
-    }
-    image_file.seekg(0, std::ios::end);
-    size_t size = static_cast<int>(image_file.tellg()); // in bytes
-    image_file.close();
-    
-    // Construct image object
-    Image image;
-    std::string image_name = filename.substr(filename.find_last_of("\\/") + 1);
-    std::string image_name_without_ext = image_name.substr(0, image_name.find_last_of(".")); // remove extension
-    std::string image_ext = filename.substr(filename.find_last_of(".") + 1);
-    image.name = neroshop::crypto::sha3_256(image_name_without_ext) + "." + image_ext;
-    image.size = size;
-    image.source = filename;
-    
-    avatar = std::make_unique<Image>(std::move(image));
+static std::string get_value(const std::string& key) {
+    std::vector<uint8_t> response;
+    Client::get_main_client()->get(key, response);
+    neroshop::DhtMessage resp_msg;
+    if(response.empty() || !resp_msg.ParseFromArray(response.data(), static_cast<int>(response.size())) || !resp_msg.has_response()) return "";
+    const auto& data_map = resp_msg.response().response().data();
+    auto it = data_map.find("value");
+    return (it == data_map.end()) ? "" : it->second;
 }
 ////////////////////
-void User::delete_avatar() {
- 
+bool User::upload_avatar(const Image& image) {
+    return save_avatar(std::make_unique<Image>(image));
+}
+////////////////////
+bool User::delete_avatar() {
+    return save_avatar(nullptr);
+}
+////////////////////
+bool User::save_avatar(std::unique_ptr<Image> image) {
+    std::string user_key = neroshop::get_database()->get_text_params("SELECT key FROM mappings WHERE search_term = ?1 AND content = 'user' LIMIT 1", { this->id });
+    if(user_key.empty()) return false;
+    nlohmann::json value_obj = nlohmann::json::parse(get_value(user_key), nullptr, false);
+    if(!value_obj.is_object() || value_obj.value("metadata", "") != "user" || value_obj.value("monero_address", "") != this->id) return false;
+    
+    value_obj.erase("avatar");
+    if(image) {
+        value_obj["avatar"] = { { "name", image->name }, { "size", image->size }, { "pieces", image->pieces }, { "piece_size", image->piece_size } };
+    }
+    value_obj["last_updated"] = neroshop::timestamp::get_current_utc_timestamp();
+    std::string signed_value = Serializer::sign(value_obj.dump(), *wallet).second;
+    std::vector<uint8_t> response;
+    Client::get_main_client()->set(user_key, signed_value, response);
+    if(get_value(user_key) != signed_value) { neroshop::log_error("save_avatar: The account was not updated"); return false; }
+    avatar = std::move(image);
+    return true;
 }
 ////////////////////
 ////////////////////
@@ -775,18 +797,14 @@ int User::get_account_age(const std::string& user_id) {
     }
     //------------------------------------------------------
     auto account_creation_time = std::chrono::system_clock::from_time_t(std::mktime(&t));
-    auto now = std::chrono::system_clock::now();
+    // The timestamp is in UTC but mktime() reads it as local time, so read the current UTC time the same way
+    const std::time_t current_time = std::time(nullptr);
+    auto now = std::chrono::system_clock::from_time_t(std::mktime(std::gmtime(&current_time)));
 
     auto duration = now - account_creation_time;
 
     using std_chrono_days = std::chrono::duration<int, std::ratio<86400>>;
-    auto days = std::chrono::duration_cast<std_chrono_days>(duration).count();
-    auto years = days / 365;
-    days %= 365;
-    auto months = days / 30;
-    days %= 30;
-
-    return days;
+    return std::chrono::duration_cast<std_chrono_days>(duration).count();
 }
 ////////////////////
 int User::get_account_age() const {

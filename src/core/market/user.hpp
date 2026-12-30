@@ -35,14 +35,14 @@ public:
     void remove_from_cart(const std::string& listing_key, int quantity = 1);
     void clear_cart();
     // order-related stuff (50% complete - order class still needs some more work)
-    void create_order(const std::string& shipping_address);// const;//void create_order();
+    void create_order(const std::string& shipping_address, PaymentOption payment_option = PaymentOption::Escrow, const OrderListings& listings = {});
     // favorite-or-wishlist-related stuff (100% complete)
     void add_to_favorites(const std::string& listing_key);
     void remove_from_favorites(const std::string& listing_key);
     void clear_favorites();
-    // avatar-related stuff (10% complete)
-    void upload_avatar(const std::string& filename);
-    void delete_avatar();
+    // avatar-related stuff. Both publish the account again and return false if that failed
+    bool upload_avatar(const Image& image);
+    bool delete_avatar();
     // private messages
     void send_message(const std::string& recipient_id, const std::string& content, const std::string& recipient_public_key);
     std::pair<std::string, std::string> decrypt_message(const std::string& content_encoded, const std::string& sender_encoded);
@@ -96,6 +96,7 @@ public:
     friend class UserManager;
     friend class Serializer;
     friend class Seller;
+    friend class UserEscrowIdentity;
     void set_id(const std::string& id);
     void set_name(const std::string& name); // the same for every derived class
 protected: // can only be accessed by classes that inherit from class User (even instants of the bass class User cannot call these functions unless you dynamically cast them into a derived class)
@@ -120,6 +121,7 @@ private:
     std::vector<std::string> favorites;
     std::string get_private_key() const;
     std::unique_ptr<Image> avatar;
+    bool save_avatar(std::unique_ptr<Image> image);
 };
 }
 #endif
