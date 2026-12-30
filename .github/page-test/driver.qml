@@ -80,7 +80,7 @@
             }
         }
         property string mapleId
-        // What green_shop has on the Account page. One step per second, so that the reviews have different times
+        // What green_shop has on the Account page. One step every two seconds, so that the reviews have different times
         function prepare(i) {
             if (i === 0) User.delistProduct(others[1]) // still logged in as maple.leaf
             else if (i === 1) register("fresh")
@@ -254,7 +254,7 @@
         readonly property var box: pageStack.currentItem ? inner(pageStack.currentItem, "buttonModel") : null
         Timer {
             id: timer
-            interval: 1000; repeat: true; running: true
+            interval: 2100; repeat: true; running: true
             onTriggered: {
                 try { testDriver.next() } catch (e) { stop(); testDriver.log("FAILED at step " + testDriver.step + ": " + e) }
             }
