@@ -26,7 +26,7 @@ jobs:
       - name: Get monero-cpp
         run: |
           git submodule update --init --recursive external/monero-cpp
-          echo "APP_KEY=app-$PAGE-$(git ls-tree -r HEAD | grep -vE '\.github/(workflows/|page-test/(run|step|resolver)\.sh)' | sha256sum | cut -c1-40)" >> "$GITHUB_ENV"
+          echo "APP_KEY=app-$PAGE-$(git ls-tree -r HEAD | grep -vE '\.github/(workflows/|page-test/(run|step|resolver)\.sh|page-test/wallet_test\.py)' | sha256sum | cut -c1-40)" >> "$GITHUB_ENV"
           echo "MONERO_KEY=monero-24.04-anycpu-$(git -C $MONERO rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Install packages
         run: |
@@ -88,6 +88,9 @@ jobs:
       - name: Build neroshop
         if: steps.app.outputs.cache-hit != 'true'
         run: $STEP neroshop bash -c 'cd build && cmake .. && make -j4'
+      - name: Keep monerod next to the app # built by the monero step above, part of the app cache
+        if: steps.app.outputs.cache-hit != 'true' && env.PAGE == 'wallet'
+        run: cp $MONERO/build/release/bin/monerod build/monerod-regtest
       - name: Keep the app
         if: steps.app.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -104,7 +107,7 @@ jobs:
         run: |
           cd build && ls -l neroshop neroshopd
           ../$STEP page sudo --preserve-env=PAGE unshare --net -- bash -c 'ip link set lo up && { [ "$PAGE" != openalias ] || ../.github/page-test/resolver.sh "$6"; } && exec runuser -u "$SUDO_USER" -- "$@"' _ \
-            env HOME="$HOME" PAGE="$PAGE" ../.github/page-test/run.sh "$PAGE" ${{ runner.temp }}/page ./neroshop
+            env HOME="$HOME" PAGE="$PAGE" MONEROD="$PWD/monerod-regtest" ../.github/page-test/run.sh "$PAGE" ${{ runner.temp }}/page ./neroshop
       - uses: actions/upload-artifact@v4
         if: always()
         with:

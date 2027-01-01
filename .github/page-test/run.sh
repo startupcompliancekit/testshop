@@ -7,9 +7,11 @@ out=$dir/out log=$dir/out/app.log
 mkdir -p "$out" "$dir/images" "$dir/wallets"
 exec > >(tee "$out/result.txt") 2>&1
 grep -m1 'model name' /proc/cpuinfo
+# The Wallet page has its own driver: it needs a private Monero chain
+[ "$page" != wallet ] || exec python3 "$(dirname "$0")/wallet_test.py" "$dir" "$@"
 if [ -z "${DISPLAY:-}" ]; then
     export DISPLAY=:77
-    Xvfb $DISPLAY -screen 0 $([ "$page" = hub ] || [ "$page" = wallet ] && echo 1600x1000 || echo 1024x720)x24 > /dev/null 2>&1 & display=$! # it must not keep the output of this step open
+    Xvfb $DISPLAY -screen 0 $([ "$page" = hub ] && echo 1600x1000 || echo 1024x720)x24 > /dev/null 2>&1 & display=$! # it must not keep the output of this step open
     sleep 2
 fi
 i=0; for color in '#6c8f4e' '#4b6fa5' '#d8a53b' '#a58b6f' '#8d7bb5' '#7a5a3a'; do
@@ -134,21 +136,6 @@ if [ "$page" = hub ]; then
     ask "EMPTY STORE" 148
     expect_soon "empty store" '{"fits":true,"loaded":true,"orders":0,"sales":0,"completed":0,"soldOut":0,"reputation":"-","period":1,"stats":[0,0,0,"0",30,0],"best":[],"status":[],"rows":0,"reviews":0,"dated":0}'
     for theme in dark light purple; do next_theme; click Overview; scroll 4; shot "empty-$theme"; scroll 5; shot "empty-below-$theme"; click Customers; shot "empty-customers-$theme"; done
-elif [ "$page" = wallet ]; then
-    # The app has no network, so the wallet never syncs: no history, no new address, nothing can be sent
-    seen() { echo "{\"transfers\":0,\"addresses\":$1,\"message\":\"${2:-}\"}"; }
-    for theme in dark light purple; do
-        next_theme
-        click Transactions; shot "transactions-$theme"
-        click Send; shot "send-$theme"
-        click Receive; shot "receive-$theme"
-    done
-    expect_soon "the primary address is listed" "$(seen 1)"
-    click "New address"; expect_soon "no new address before the sync" "$(seen 1 "The wallet must be fully synced with the daemon")"; shot new-address-refused; click Close
-    click Send; click "Receiver address"; xdotool type --delay 15 abc; click Amount; xdotool type --delay 15 1.5
-    click Transfer; expect_soon "no transfer before the sync" "$(seen 1 "wallet must be fully synced with daemon")"; shot transfer-refused; click Close
-    ask RESIZED 164; size=1600x1000; sleep 1; click Receive; shot receive-wide; click Transactions; shot transactions-wide
-    ask RESIZED 164; size=1024x600; sleep 1; shot transactions-small; click Receive; shot receive-small; click Send; shot send-small
 elif [ "$page" = openalias ]; then
     seller=$(grep -a 'TEST SELLER' "$log" | sed 's/.*SELLER //; s/[^0-9A-Za-z].*//') other=$(grep -a 'TEST OTHER' "$log" | sed 's/.*OTHER //; s/[^0-9A-Za-z].*//')
     echo "$seller $other" > "$dir/addresses"

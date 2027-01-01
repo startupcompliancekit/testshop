@@ -22,7 +22,7 @@
             "Change picture", "Remove picture", "Save picture", "Save without picture", "Log out", "Log out#2", "Edit", "Edit#2", "Edit#3", "Remove", "Remove#4",
             "Save review", "Bad", "3 out of 5 stars", "Browse", "Wallet Password", "Confirm", "Seller: maple.leaf", "Pressed Flower Card",
             "7 days", "30 days", "12 months", "View all", "Beeswax Candle", "Inventory", "New  ▾", "Shipped  ▾", "Awaiting payment  ▾", "Needs attention  ▾", "Payment pending  ▾", "New", "Paid", "Shipped", "Completed", "Refunded", "Cancelled",
-            "Transactions", "Receive", "Transfer", "New address", "All (4)", "Open (1)", "Completed (1)", "Cancelled (2)"]
+            "All (4)", "Open (1)", "Completed (1)", "Cancelled (2)"]
 
         function log(text) { console.log("TEST " + text) }
         function check(ok, text) { if (!ok) throw new Error(text) }
@@ -118,8 +118,8 @@
         }
         Component.onCompleted: { mainWindow.x = 0; mainWindow.y = 0 }
         function open() {
-            navBar.checkButtonByIndex({ openalias: 0, wallet: 0, hub: 1, account: 4 }[page])
-            pageStack.pushPage("qrc:/qml/pages/subpages/" + { openalias: "WalletPage", wallet: "WalletPage", hub: "StorePage", account: "AccountPage" }[page] + ".qml", StackView.Immediate)
+            navBar.checkButtonByIndex({ openalias: 0, hub: 1, account: 4 }[page])
+            pageStack.pushPage("qrc:/qml/pages/subpages/" + { openalias: "WalletPage", hub: "StorePage", account: "AccountPage" }[page] + ".qml", StackView.Immediate)
         }
         function next() {
             const n = page === "openalias" ? 0 : products.length
@@ -135,13 +135,9 @@
                     return
                 }
             } else if (step === 1) {
-                if (page !== "openalias" && page !== "wallet") preparePhotos()
+                if (page !== "openalias") preparePhotos()
                 register("green_shop", dir + "/images/avatar.png")
                 sellerId = User.getId()
-            } else if (page === "wallet") { // an empty wallet is all it needs
-                open()
-                timer.stop()
-                log("READY")
             } else if (step < 2 + n) {
                 if (step === 2 && Object.keys(photos).length < n) { check(++waited < 150, "photos not ready"); return }
                 list(step - 2)
@@ -225,8 +221,6 @@
                 else if (p.model) facts.name = p.model.product_name
                 log("FACTS " + JSON.stringify(facts))
             }
-            if (page === "wallet" && p.shownTransfers !== undefined)
-                log("FACTS " + JSON.stringify({ transfers: p.transfers.length, addresses: p.subaddresses.length, message: messageBox.visible ? messageBox.text : "" }))
             if (page === "openalias") {
                 const prompt = inner(p, "alias")
                 const line = function(box) { return box.visible ? box.text.split("\n\n").join(" | ") : "" }
