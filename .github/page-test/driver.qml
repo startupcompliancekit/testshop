@@ -2,7 +2,7 @@
     Item {
         id: testDriver
         z: 999
-        width: 8; height: 104
+        width: 8; height: 120
         readonly property string page: "@PAGE@"
         readonly property string dir: "@DIR@"
         property int step: 0
@@ -21,7 +21,7 @@
         readonly property var labels: ["Overview", "Customers", "Refresh", "Manage orders", "river_oak", "Copy user ID", "Send", "Receiver address", "Receiver address#2", "Amount", "Resolve", "+ Add Recipient", "Close", "Cancel", "Use this address",
             "Change picture", "Remove picture", "Save picture", "Save without picture", "Log out", "Log out#2", "Edit", "Edit#2", "Edit#3", "Remove", "Remove#4",
             "Save review", "Bad", "3 out of 5 stars", "Browse", "Wallet Password", "Confirm", "Seller: maple.leaf", "Pressed Flower Card",
-            "7 days", "30 days", "12 months", "View all", "Beeswax Candle", "Inventory", "New  ▾", "Shipped  ▾", "New", "Paid", "Shipped", "Completed", "Refunded", "Cancelled",
+            "7 days", "30 days", "12 months", "View all", "Beeswax Candle", "Inventory", "New  ▾", "Shipped  ▾", "Awaiting payment  ▾", "Needs attention  ▾", "Payment pending  ▾", "New", "Paid", "Shipped", "Completed", "Refunded", "Cancelled",
             "All (4)", "Open (1)", "Completed (1)", "Cancelled (2)"]
 
         function log(text) { console.log("TEST " + text) }
@@ -245,6 +245,17 @@
         // Seller Hub: another window size, a product runs out of stock
         MouseArea { y: 80; width: 8; height: 8; onClicked: testDriver.resize() }
         MouseArea { y: 96; width: 8; height: 8; onClicked: { User.setStockQuantity(testDriver.keys[5], 0); testDriver.log("SOLD OUT") } }
+        // Two orders with a delivery status, until the next refresh. And the status for every kind of order
+        MouseArea { y: 112; width: 8; height: 8; onClicked: {
+            const p = pageStack.currentItem
+            p.orders = p.customerOrders.map(function(o, i) { return Object.assign({}, o, { direct: "paid", shippingStatus: ["shipped", "completed", "", ""][i] }) })
+            const direct = function(saved, direct, shipping) { const r = p.orderStatus(saved, undefined, { status: "New", direct: direct, shippingStatus: shipping }); return r.statusText + "/" + r.group }
+            const escrow = function(phase, hint, shipping) { const r = p.orderStatus("", { phase: phase, hint: hint, state: "", stage: "active" }, { shippingStatus: shipping }); return r.statusText + "/" + r.group }
+            testDriver.log("CASES " + [direct("", "", ""), direct("", "unpaid", ""), direct("", "partial", ""), direct("", "pending", ""), direct("", "paid", ""), direct("", "missing", ""),
+                direct("", "paid", "shipped"), direct("New", "paid", "shipped"), direct("Shipped", "paid", "completed"), direct("Refunded", "paid", "completed"), direct("Paid", "unpaid", ""),
+                escrow("funded", "ship", ""), escrow("funded", "ship", "shipped"), escrow("releasing", "", "shipped"), escrow("disputed", "", "shipped")].join(", ") + ".")
+            testDriver.log("DELIVERY")
+        } }
         // An open message box or dialog blocks the clicks on the places above
         Timer {
             interval: 700; repeat: true
