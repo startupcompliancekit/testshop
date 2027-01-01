@@ -84,10 +84,16 @@ wait_more READY 0 600
 if [ "$page" = hub ]; then
     # hub <sales> <completed> <sold out> <period> <statistics> <best sellers> <status> <rows>
     hub() { echo "{\"fits\":true,\"loaded\":true,\"orders\":4,\"sales\":$1,\"completed\":$2,\"soldOut\":$3,\"reputation\":\"66%\",\"period\":$4,\"stats\":[$5],\"best\":[$6],\"status\":[$7],\"rows\":$8,\"reviews\":5,\"dated\":5}"; }
-    best='"Beeswax Candle:7","Sencha Green Tea, 100 g:5","Lavender Soap Bar:4","Ceramic Mug, Blue:1"' new='"New","New","New","New"'
+    best='"Beeswax Candle:7","Sencha Green Tea, 100 g:5","Lavender Soap Bar:4","Ceramic Mug, Blue:1"' new=
+    # Direct orders show what the wallet knows, or New while it knows nothing. All four are in the same state here
+    statuses() { facts | sed 's/.*"status":\[\([^]]*\)\].*/\1/'; }
+    was= tries=0; until new=$(statuses); [ -n "$was" ] && [ "$new" = "$was" ]; do was=$new; tries=$((tries + 1)); [ $tries -lt 12 ] || stop "the status keeps changing"; sleep 8; done
+    first=$(echo "$new" | cut -d'"' -f2); echo "status of an unpaid order: $first"
+    [ "$first" = New ] || [ "$first" = "Awaiting payment" ] || { echo "WRONG: status of an unpaid order: $first"; failed=1; }
+    expect "the same status four times" "\"$first\",\"$first\",\"$first\",\"$first\"" "$new"
     # An open list closes with a click elsewhere. The driver reports by itself then
     set_status() { # set_status <status>: for the first order that is still new
-        local at; click "New  ▾"; sleep 0.5; wait_more REPORTED "$(($(count REPORTED) + 1))" 10; [ -z "${3:-}" ] || shot "$3"
+        local at; click "${4:-$first}  ▾"; sleep 0.5; wait_more REPORTED "$(($(count REPORTED) + 1))" 10; [ -z "${3:-}" ] || shot "$3"
         at=$(place "$1"); [ -n "$at" ] || stop "nothing to choose: $1"
         # shellcheck disable=SC2086
         press $at; sleep 0.7
@@ -101,6 +107,11 @@ if [ "$page" = hub ]; then
     click "12 months"; expect_soon "12 months" "$(hub 4 0 0 2 '4,17,3,"0.29",12,4' "$best" "$new" 0)"; shot 12-months
     click "30 days"; click Refresh; sleep 1; expect_soon "after Refresh" "$(hub 4 0 0 1 '4,17,3,"0.29",30,4' "$best" "$new" 0)"
     click "View all"; expect_soon "View all opens Customers" "$(hub 4 0 0 1 '4,17,3,"0.29",30,4' "$best" "$new" 4)"
+
+    ask DELIVERY 196; shot delivery
+    expect "status of every kind of order" "New/open, Awaiting payment/open, Partly paid/open, Payment pending/open, Paid/open, Needs attention/open, Shipped/open, Shipped/open, Completed/completed, Refunded/cancelled, Paid/open, Ready to ship/open, Shipped/open, Shipped/open, Dispute/open" "$(grep -a 'TEST CASES' "$log" | tail -n 1 | sed 's/.*TEST CASES //; s/\..*//')"
+    click "Shipped  ▾"; sleep 1; shot delivery-choices; xdotool key Escape; sleep 0.5
+    click Refresh; sleep 1; expect_soon "the real status is back" "$(hub 4 0 0 1 '4,17,3,"0.29",30,4' "$best" "$new" 4)"
 
     set_status Shipped "" choose-status; set_status Completed; set_status Refunded; set_status Cancelled
     best='"Beeswax Candle:6","Lavender Soap Bar:4","Sencha Green Tea, 100 g:3"' set='"Shipped","Completed","Refunded","Cancelled"' stats='2,13,2,"0.196",30,2'
