@@ -22,7 +22,14 @@
             settingsDialog.requirePasswordOnWithdrawal = true
             if (Wallet.fileExists(wallet("sample"))) { // started again
                 Wallet.setNetworkTypeByString("mainnet") // regtest uses the mainnet address format
-                open("sample")
+                // the test has changed the password before it started the app again
+                if (Wallet.isOpened()) Wallet.close(true)
+                const old = Wallet.open(wallet("sample"), "sample")
+                log("OLDPASSWORD " + old)
+                if (old === 0) Wallet.close(false)
+                const changed = Wallet.open(wallet("sample"), "second-password-1")
+                log("NEWPASSWORD " + changed)
+                if (changed !== 0) open("sample")
                 log("REOPENED")
                 return
             }
@@ -58,7 +65,8 @@
         function collect(item, layer, found) {
             if (!item.visible) return
             if (item === Overlay.overlay) layer = 1
-            const text = typeof item.text === "string" ? item.text : ""
+            let text = typeof item.text === "string" ? item.text : ""
+            if (item.echoMode === TextInput.Password) text = text.replace(/./g, "*")
             const hint = typeof item.placeholderText === "string" ? item.placeholderText : ""
             if ((text || hint) && item.width > 0) {
                 const at = item.mapToGlobal(item.width / 2, item.height / 2)
@@ -87,6 +95,8 @@
                 facts.spendable = Wallet.getSpendableBalanceText()
                 facts.count = page.transfers.length
                 facts.history = page.historyState
+                facts.words = page.seedWords.length
+                facts.seedRight = facts.words > 0 && page.seedWords.join(" ") === Wallet.getSeed()
                 // the mined rows are all alike: the first few, and everything that is not mining
                 facts.transfers = page.transfers.filter(function(t, i) { return i < 3 || !t.is_incoming || t.destinations[0].address !== Wallet.getPrimaryAddress() })
                 facts.addresses = page.subaddresses

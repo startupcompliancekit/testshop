@@ -16,6 +16,7 @@ failed = False
 processes = []
 app = None
 pictures = []
+seed = []
 
 
 class Stop(Exception):
@@ -192,7 +193,7 @@ def enter(label, text, nth=0):
         time.sleep(0.4)
         xdo('type', '--delay', 20, text)
         time.sleep(0.3)
-        if label == 'Wallet password':
+        if 'assword' in label:  # shown as stars
             return
         end = time.time() + 15  # the keys may still be on their way
         while time.time() < end:
@@ -260,7 +261,7 @@ def send_button():
 
 
 def run():
-    global failed, app
+    global failed, app, seed
     if not os.environ.get('DISPLAY'):
         os.environ['DISPLAY'] = ':77'
         processes.append(subprocess.Popen(['Xvfb', ':77', '-screen', '0', '1024x720x24'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -459,6 +460,93 @@ def run():
     check('history: whole balance destination', {second}, {d['address'] for t in rows for d in t['destinations']})
     check('history: whole balance fees', [xmr(transaction(t['tx_id'])['fee']) for t in rows], [t['fee'] for t in rows])
 
+    # ---------- security: seed phrase ----------
+    SEED = 'Password to show the seed'
+    CURRENT, NEW, AGAIN = 'Current password', 'New password (at least 8 characters)', 'New password again'
+    PASSWORD = 'second-password-1'
+
+    def words_on_screen():
+        found_words = {}
+        for text in texts():
+            number, dot, word = text.partition('. ')
+            if dot and number.isdigit() and word.isalpha():
+                found_words[int(number)] = word
+        return [found_words[n] for n in sorted(found_words)]
+
+    def reveal(password):
+        enter(SEED, password)
+        click('Show seed phrase')
+
+    def seed_shown():
+        return wait('the seed words', lambda: (lambda s: s if s.get('words') else None)(ui()), 30)
+
+    def change(current, new, again):
+        enter(CURRENT, current)
+        enter(NEW, new)
+        enter(AGAIN, again)
+        click('Change password', 1)  # the first one is the heading
+        time.sleep(3)
+
+    def password_fields():
+        return [i[0] for i in fresh()['items'] if i[1] in (CURRENT, NEW, AGAIN)]
+
+    click('Security')
+    shot('security-dark')
+    reveal('wrong-password')
+    shows('seed: a wrong password is refused', 'Wrong password')
+    check('seed: a wrong password shows no words', (0, []), (fresh()['words'], words_on_screen()))
+    reveal('sample')
+    shown = seed_shown()
+    seed = words_on_screen()
+    check('seed: the right password shows 25 words', (25, 25), (shown['words'], len(seed)))
+    true('seed: they are the words of the wallet', shown['seedRight'])
+    shows('seed: the warning', 'Anyone who has these words can take your money')
+    shot('security-seed-dark')
+    click('Transactions')
+    click('Security')
+    check('seed: words gone after leaving the tab', (0, []), (fresh()['words'], words_on_screen()))
+
+    def clipboard():
+        return subprocess.run(['xclip', '-o', '-selection', 'clipboard'], capture_output=True, text=True, timeout=10).stdout
+
+    reveal('sample')
+    seed_shown()
+    click('Copy seed phrase')
+    end_at = time.time() + 15
+    while clipboard() != ' '.join(seed) and time.time() < end_at:
+        time.sleep(1)
+    check('seed: the copy button copies the 25 words', ' '.join(seed), clipboard())
+    time.sleep(63)
+    check('seed: hidden again after a minute', (0, []), (fresh()['words'], words_on_screen()))
+    true('seed: removed from the clipboard after a minute', clipboard() != ' '.join(seed))
+
+    # ---------- security: password ----------
+    keys_file = os.path.join(work, 'wallets', 'sample.keys')
+    change('not-the-password', PASSWORD, PASSWORD)
+    shows('password: a wrong current password is refused', 'The current password is wrong')
+    change('sample', 'short', 'short')
+    shows('password: a short one is refused', 'too short')
+    change('sample', PASSWORD, PASSWORD + 'x')
+    shows('password: two different new ones are refused', 'do not match')
+    check('password: the fields are empty afterwards', ['', '', ''], password_fields())
+    # the wallet cannot write its keys file: a folder is in the way of the temporary file
+    os.mkdir(keys_file + '.new')
+    keys_before = open(keys_file, 'rb').read()
+    change('sample', PASSWORD, PASSWORD)
+    shows('password: a change that cannot be written says so', 'Your current password still works')
+    true('password: the keys file is as before', open(keys_file, 'rb').read() == keys_before)
+    os.rmdir(keys_file + '.new')
+    change('sample', PASSWORD, PASSWORD)  # also shows that the file still has the old password
+    shows('password: changed', 'Password changed')
+    check('password: the fields are empty after the change', ['', '', ''], password_fields())
+    shot('security-changed-dark')
+    reveal('sample')
+    shows('password: the old one no longer shows the seed', 'Wrong password')
+    reveal(PASSWORD)
+    true('password: the new one shows the same seed', seed_shown()['seedRight'])
+    click('Hide')
+    balance = fresh()['spendable']
+
     # ---------- restart ----------
     history = {t['tx_id']: (t['amount'], t['fee'], t['height'], sorted((d['address'], d['amount']) for d in t['destinations'])) for t in sent(state)}
     end(app)
@@ -471,6 +559,8 @@ def run():
     open(log_path, 'w').close()
     start()
     wait('the wallet again', lambda: count('REOPENED'), 180)
+    check('password: the old one is refused after a restart', True, value('OLDPASSWORD') != '0')
+    check('password: the new one logs in after a restart', '0', value('NEWPASSWORD'))
     driver(3)
     state = wait('the stored history', lambda: (lambda s: s if s.get('history') == 'offline' else None)(ui()), 120)
     offline = {t['tx_id']: sorted((d['address'], d['amount']) for d in t['destinations']) for t in sent(state)}
@@ -482,6 +572,7 @@ def run():
     state = synced('the history again', lambda s: len(sent(s)) >= len(history), 400)
     again = {t['tx_id']: (t['amount'], t['fee'], t['height'], sorted((d['address'], d['amount']) for d in t['destinations'])) for t in sent(state)}
     check('after a restart: the same sent transactions with their destinations', history, again)
+    check('after a restart: the balance is still there', balance, synced('the balance', lambda s: s['spendable'] == balance, 180)['spendable'])
     click('Sent')
     click('Show transaction details')
     shows('after a restart: destinations on the screen', second)
@@ -500,6 +591,12 @@ def run():
     click('All')
     click('Receive')
     shot('receive-light')
+    click('Security')
+    shot('security-light')
+    reveal(PASSWORD)
+    seed_shown()
+    shot('security-seed-light')
+    click('Hide')
     mine(12, address)
     click('Send')
     synced('money again', lambda s: Decimal(s['spendable']) > 1, 180)
@@ -528,6 +625,14 @@ except (Stop, OSError, subprocess.SubprocessError, KeyError, IndexError, ValueEr
 finally:
     for process in reversed(processes):
         end(process)
+
+# the app itself must not print the seed or a password. "TEST" lines are the driver telling what is on the screen
+printed = ''
+for path in (log_path + '.first', log_path):
+    if os.path.exists(path):
+        printed += ''.join(l for l in open(path, errors='replace') if 'TEST ' not in l)
+if seed:
+    true('no password and no seed in the output of the app', 'second-password-1' not in printed and ' '.join(seed[:3]) not in printed)
 
 # errors of the page itself
 errors = set()
