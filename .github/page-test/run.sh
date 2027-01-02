@@ -113,8 +113,8 @@ if [ "$page" = hub ]; then
     click "Shipped  ▾"; sleep 1; shot delivery-choices; xdotool key Escape; sleep 0.5
     click Refresh; sleep 1; expect_soon "the real status is back" "$(hub 4 0 0 1 '4,17,3,"0.29",30,4' "$best" "$new" 4)"
 
-    set_status Shipped "" choose-status; set_status Completed; set_status Refunded; set_status Cancelled
-    best='"Beeswax Candle:6","Lavender Soap Bar:4","Sencha Green Tea, 100 g:3"' set='"Shipped","Completed","Refunded","Cancelled"' stats='2,13,2,"0.196",30,2'
+    set_status Paid "" choose-status; set_status Completed; set_status Refunded; set_status Cancelled
+    best='"Beeswax Candle:6","Lavender Soap Bar:4","Sencha Green Tea, 100 g:3"' set='"Paid","Completed","Refunded","Cancelled"' stats='2,13,2,"0.196",30,2'
     expect_soon "status of four orders, refunded and cancelled ones are no sales" "$(hub 2 1 0 1 "$stats" "$best" "$set" 4)"; shot status
     for group in "Open (1)=1" "Completed (1)=1" "Cancelled (2)=2" "All (4)=4"; do
         click "${group%=*}"; expect_soon "$group" "$(hub 2 1 0 1 "$stats" "$best" "$set" "${group#*=}")"; [ "$group" != "Cancelled (2)=2" ] || shot cancelled
