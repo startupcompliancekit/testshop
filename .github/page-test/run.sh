@@ -235,6 +235,13 @@ except BlockingIOError: print("locked")' "$dir/wallets/$1.keys"
         click Confirm; sleep 3
     }
     enter_page() { top=80; press 4 116; sleep 2; }
+    no_node() { # this machine has no network, and the app says so some time after logging in
+        for _ in $(seq 20); do
+            if facts | grep -q 'Could not connect to the remote node'; then shot no-node; click Close; sleep 1; return; fi
+            sleep 1
+        done
+        echo "no message about the node"
+    }
 
     convert -size 300x200 gradient:'#d8a53b'-'#4b6fa5' "$dir/images/new.png"
     convert -size 2500x100 xc:red "$dir/images/wide.png"; echo text > "$dir/images/text.png"
@@ -277,10 +284,10 @@ except BlockingIOError: print("locked")' "$dir/wallets/$1.keys"
     click "Log out"; sleep 1; shot logout; click Cancel; sleep 1; expect_soon "Cancel stays logged in" "$changed"
     log_out; shot logged-out
     log_in fresh wrong; expect_soon "wrong password" "$(login_page "Invalid password")"; click Close
-    log_in fresh sample; enter_page; expect_soon "another account has its own data" "$fresh"
+    log_in fresh sample; enter_page; no_node; expect_soon "another account has its own data" "$fresh"
     expect "only its wallet file is in use" "locked free" "$(lock_of fresh) $(lock_of green_shop)"
     for theme in dark light purple; do next_theme; shot "empty-$theme"; done
-    log_out; log_in green_shop sample; enter_page; expect_soon "logged in again" "$changed"
+    log_out; log_in green_shop sample; enter_page; no_node; expect_soon "logged in again" "$changed"
     restart; expect_soon "after a restart" "$changed"; shot restarted
     click "Remove picture"; scroll 4; shot picture-remove; click "Save without picture"; sleep 1
     changed=$(account "" "$favorites" "$new_card,$seller,$coaster")
